@@ -3,11 +3,7 @@
 // Three layers:
 //   1. T01–T15 backdoor / adjustment-set parity (runTest)
 //   2. EM01–EM20 effect-modification classification parity (runEMTest)
-//   3. simulateData byte-equivalence against the captured pre-refactor baseline
-//      in dag-engine.simulate-baseline.json. The RNG refactor swapped global
-//      Math.random replacement for an injected rng; this layer is what proves
-//      the swap was numerically transparent.
-//
+//   3. Versioned simulation fixtures and sampling checks.
 // Only Node built-ins (node:test, node:assert, node:fs) — no external deps.
 
 import test from 'node:test';
@@ -19,7 +15,7 @@ import { dirname, join } from 'node:path';
 import {
   TESTS, runTest,
   EM_TESTS, runEMTest,
-  simulateData,
+  simulateData, SIMULATION_RNG, makeSeededRandom,
   parseDagitty,
   generatePythonCode,
   generateRCode,
@@ -55,7 +51,7 @@ test('effect-modification suite: EM01–EM20 classifier parity', () => {
   assert.deepEqual(failed, [], `failed: ${failed.map(f => f.id).join(', ')}`);
 });
 
-// ─── Layer 3: simulateData numerical equivalence against pre-refactor baseline
+// ─── Layer 3: simulateData numerical equivalence against 0.4 baseline
 //
 // The baseline was captured on macOS arm64. Box-Muller calls Math.log, Math.sqrt,
 // and Math.cos, none of which ECMA-262 mandates be bit-identical across libm
@@ -68,10 +64,10 @@ test('effect-modification suite: EM01–EM20 classifier parity', () => {
 
 const SIM_TOLERANCE = 1e-12;
 
-test('simulateData: numerical equivalence (tolerance ≤ 1e-12) against pre-refactor baseline', () => {
+test('simulateData: numerical equivalence (tolerance ≤ 1e-12) against 0.4 baseline', () => {
   const baseline = JSON.parse(readFileSync(join(HERE, 'dag-engine.simulate-baseline.json'), 'utf8'));
 
-  // The DAG fixtures and seeds must match capture-baseline.mjs exactly.
+  // The DAG fixtures and seeds must match the versioned baseline exactly.
   const DAGS = {
     T01_mediation: {
       nodes: [{ id: 'X' }, { id: 'M' }, { id: 'Y' }],
@@ -90,6 +86,7 @@ test('simulateData: numerical equivalence (tolerance ≤ 1e-12) against pre-refa
       ]
     }
   };
+  assert.equal(baseline._meta.generator, SIMULATION_RNG);
   const SEEDS = baseline._meta.seeds;
   const N = baseline._meta.n;
 
@@ -363,4 +360,19 @@ test('structuralRole: an ancestor of the exposure that reaches the outcome only 
     edges, 'X', 'Y'
   );
   assert.deepEqual(conflicts.map(c => c.nodeId), ['Z']);
+});
+
+test('Seed 42: no repeated six-variable rows, independent roots and expected noise', () => {
+  const nodes = [...'ABCXMY'].map(id => ({id}));
+  const edges = ['AX','BX','CX','AY','BY','CY','XM','MY','XY'].map(([src,tgt]) => ({src,tgt}));
+  const {data} = simulateData(nodes, edges, 10000, 42);
+  assert.equal(new Set(data.map(r => JSON.stringify(r))).size, data.length);
+  const mean = f => data.reduce((sum,r)=>sum+f(r),0)/data.length;
+  assert.ok(Math.abs(mean(r=>r.A)) < .04);
+  assert.ok(Math.abs(mean(r=>r.A*r.A)-1) < .06);
+  assert.ok(Math.abs(mean(r=>r.A*r.B)) < .05);
+  assert.ok(Math.abs(mean(r=>(r.M-.5*r.X)**2)-.25) < .02);
+  const stream = seed => Array.from({length: 4}, makeSeededRandom(seed));
+  assert.notDeepEqual(stream(42), stream(42+2**32));
+  assert.throws(()=>makeSeededRandom(0.5), RangeError);
 });

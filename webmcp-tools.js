@@ -9,7 +9,7 @@ import {
   generatePythonCode,
   generateRCode,
   hasCycle,
-  simulateData,
+  simulateData, SIMULATION_RNG, ENGINE_SEMVER,
 } from './dag-engine.js';
 
 export const WEBMCP_TOOL_NAMES = [
@@ -351,6 +351,7 @@ export function createDagStudioTools({
           dag,
           simulation: {
             model: 'linear_gaussian_sem',
+            engine: ENGINE_SEMVER, rng: SIMULATION_RNG,
             sample_size: sampleSize,
             seed,
             root_distribution: 'normal_mean_0_variance_1',
@@ -361,6 +362,7 @@ export function createDagStudioTools({
           },
           ...summaries,
           effect_estimates: {
+            interpretation: 'Bias fields show single-run errors. Average across independent runs to estimate bias.',
             exposure: dag.exposure,
             outcome: dag.outcome,
             true_total_effect: trueEffect,
@@ -394,7 +396,16 @@ export function createDagStudioTools({
 }
 
 export async function registerDagStudioWebMCP(modelContext, options, registrationOptions = {}) {
-  const tools = createDagStudioTools(options);
+  // Both native WebMCP and the paired bridge get the same guarded handlers.
+  const tools = createDagStudioTools(options).map(tool => {
+    if (tool.annotations?.readOnlyHint === true) return tool;
+    return {...tool, execute: async (input, ...args) => {
+      if (options.confirmAction?.(tool.name, input) !== true) {
+        throw new Error('Action declined. The researcher must enable agent changes and approve this action.');
+      }
+      return tool.execute(input, ...args);
+    }};
+  });
   mountCanvasBridge(tools, { endpoint: import.meta.env?.VITE_MCP_BRIDGE_URL || 'https://dag-studio-webmcp-bridge.jdiazdecaro.workers.dev', title: 'DAG Studio', signal: registrationOptions.signal });
   if (modelContext?.registerTool) await Promise.all(tools.map(tool => modelContext.registerTool(tool, registrationOptions)));
   return tools;

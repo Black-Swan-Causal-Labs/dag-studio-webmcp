@@ -37,6 +37,9 @@ The graph updates in place. Move the new node manually, then ask the agent to re
 
 ## WebMCP tools
 
+The canvas starts in review mode. Four tools can read or analyze the graph and generate code. To permit edits or a simulation that opens results, enable **Allow agent changes** and approve each requested action. This applies to native WebMCP and the paired bridge. Confirm the arguments before approving. Reloading resets permission.
+
+
 | Tool | Behavior |
 | --- | --- |
 | `get_current_dag` | Reads live nodes, roles, positions, directed edges, exposure, and outcome. |
@@ -147,3 +150,11 @@ Challenge work calls the engine without rewriting its causal algorithms.
 ## Remote MCP clients
 
 An optional [remote MCP bridge](mcp-bridge/README.md) connects other MCP clients to the same live browser canvas. Open the app, select **Connect MCP**, and enable a temporary connection. Native WebMCP continues to work without pairing. Registry metadata is in [`server.json`](server.json).
+
+## Reproducing a simulation with engine 0.4.0
+
+Set the sample size and integer seed, then expand Edge coefficients to override the default 0.5 on any arrow. Download settings alongside the CSV to retain graph order, coefficients, adjustment set, seed and RNG. Root variables are standard normal. Child errors have standard deviation 0.5. The difference between an estimate and the model's total effect in a single dataset is estimation error. Average those differences across independent runs for Monte Carlo bias.
+
+Engine 0.4.0 uses xoshiro128ss-fmix32-v1. The former generator could repeat rows within a dataset. Previous seeds give different results in this release. Reproduce old runs with the original version only for auditing, and rerun analyses with the updated generator.
+
+The optional assistant targets Gemini 3.5 Flash-Lite. Treat any isolated variable as an unresolved question. Review its timing and role before interpreting an adjustment set.

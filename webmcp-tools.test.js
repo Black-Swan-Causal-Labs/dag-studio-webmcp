@@ -183,3 +183,17 @@ test('check_adjustment_set rejects a mediator even though it blocks every backdo
   assert.equal(result.valid, false);
   assert.throws(() => tools.check_adjustment_set.execute({ adjustment_set: ['x'] }), /exposure or the outcome/);
 });
+
+test('registered tools require consent for canvas changes and simulation',async()=>{
+  const h=harness();
+  const t=byName(await registerDagStudioWebMCP(null,h.options));
+  assert.ok(await t.get_current_dag.execute({}));
+  for(const name of ['add_node','remove_node','add_edge','remove_edge','simulate_current_dag']){
+    await assert.rejects(t[name].execute({}),/declined/);
+  }
+  assert.equal(h.snapshots.length+h.simulations.length,0);
+  const allowed=byName(await registerDagStudioWebMCP(null,{...h.options,confirmAction:name=>name==='add_node'}));
+  await allowed.add_node.execute({id:'NewVar',label:'NewVar'});
+  assert.ok(h.nodesRef.current.some(n=>n.id==='NewVar'));
+  await assert.rejects(allowed.remove_node.execute({id:'NewVar'}),/declined/);
+});

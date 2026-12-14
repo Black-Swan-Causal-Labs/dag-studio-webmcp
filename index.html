@@ -597,7 +597,7 @@ import {
   backdoorPaths, computeAdjustmentSets, classifyEffectModification,
   structuralRole, STRUCTURAL_ROLE_LABELS, detectTypeConflicts,
   EM_TYPE_LABELS, EM_TYPE_DESCRIPTIONS,
-  topoSort, boxMullerRandom, simulateData,
+  topoSort, boxMullerRandom, simulateData, SIMULATION_RNG, ENGINE_SEMVER,
   computeOLSCoefficients, computeTrueEffect, solveLinear, residualize,
   computeCorrelation, computePartialCorrelation, dataToCSV,
   _codeIdent, _identMap, _plotCoords,
@@ -627,8 +627,8 @@ STRICT RULES:
 - Stay faithful to the research question. Do not invent an exposure or outcome that was not asked about.
 - Tag the primary exposure with [exposure] and the primary outcome with [outcome].
 - Add only variables that are causally justified for THIS question: established confounders, mediators on the causal path, and relevant colliders. Prefer well-established domain variables over speculation.
-- Every variable you declare MUST participate in at least one directed edge. Never output an isolated node with no arrows.
-- If the question names variables the researchers adjusted for, controlled for, matched on, or "accounted for", include EACH one and connect it by its causal role. Default each to a confounder, drawing an edge from it into BOTH the exposure and the outcome, unless it is clearly a mediator (it lies on the exposure->outcome path) or a collider (a shared effect of the exposure and the outcome). Draw the causal structure, not the analysis plan: represent what causes what, and let the identification tooling decide what to adjust for. Do not drop any named variable and do not leave any unconnected. For example, for "the effect of X on Y, accounting for A, B, and C", emit A -> X, A -> Y, B -> X, B -> Y, C -> X, C -> Y (unless one is genuinely a mediator or collider); never leave A, B, or C as a bare declaration.
+- Adjustment history alone does not establish a causal role. Never infer common causes solely from an adjustment list.
+- Respect timing. Distinguish baseline measurements from downstream mediators, selection variables and post-treatment measurements. Include named variables with uncertain roles as isolated nodes pending human review. Do not invent arrows to connect them.
 - Use short, readable node labels made of letters and digits only, with no spaces (write LungCancer, not Lung Cancer). Draw directed edges with -> only.
 - Do NOT simulate data, cite literature, fetch anything, or add commentary inside the graph.
 
@@ -1586,7 +1586,7 @@ function AIAssistantView() {
     style: { margin: '0 0 16px', fontSize: 14, color: '#1a1d24', lineHeight: 1.75 }
   }, /*#__PURE__*/React.createElement("em", null, "What it does."), " The Studio console's AI DAG Assistant tab turns a plain-language research question into a starting causal DAG on the canvas: it tags the exposure and outcome and proposes the confounders, mediators, and colliders implied by the question, with the exposure and outcome placed on a shared axis and the remaining variables arranged around them. Its scope is deliberately narrow. It only drafts diagram structure, and cannot simulate data, run analyses, or retrieve literature."), /*#__PURE__*/React.createElement("p", {
     style: { margin: '0 0 16px', fontSize: 14, color: '#1a1d24', lineHeight: 1.75 }
-  }, /*#__PURE__*/React.createElement("em", null, "Model and privacy."), " Generation is performed by Google Gemini 2.5 Flash, reached through an origin-locked proxy that holds the API credential server-side, so no key is ever exposed in the browser. Only the research question you type is sent. Because generation currently uses a free-tier model, avoid pasting confidential or patient-identifiable information into the question."), /*#__PURE__*/React.createElement("p", {
+  }, /*#__PURE__*/React.createElement("em", null, "Model and privacy."), " Generation is performed by Google Gemini 3.5 Flash-Lite, reached through an origin-locked proxy that holds the API credential server-side, so no key is ever exposed in the browser. Only the research question you type is sent. Because generation currently uses a free-tier model, avoid pasting confidential or patient-identifiable information into the question."), /*#__PURE__*/React.createElement("p", {
     style: { margin: 0, fontSize: 14, color: '#1a1d24', lineHeight: 1.75 }
   }, /*#__PURE__*/React.createElement("em", null, "Status and validation."), " An AI-generated DAG is a first draft, not a validated causal model. The identification results DAG Studio reports are produced by the engine validated under the Validation tab and are exactly correct for whatever graph sits on the canvas, but whether that graph faithfully encodes the underlying science remains the researcher's judgment. Formal validation of the assistant itself, benchmarking its generated structures against expert-constructed reference DAGs, is planned and will be reported here.")));
 }
@@ -2233,6 +2233,7 @@ function DAGStudio() {
   const [outcome, setOutcome] = useState('out');
   const exposureRef = React.useRef('trt');
   const outcomeRef = React.useRef('out');
+  const allowAgentChanges = useRef(false);
   const [webmcpStatus, setWebmcpStatus] = useState('connecting');
   const [agentChange, setAgentChange] = useState(null);
   const [modal, setModal] = useState(null);
@@ -2256,6 +2257,13 @@ function DAGStudio() {
   const [simSampleSize, setSimSampleSize] = useState(1000);
   const [simSeed, setSimSeed] = useState(42);
   const [simData, setSimData] = useState(null);
+  const [simCoefficients, setSimCoefficients] = useState({});
+  const simulationGraph = JSON.stringify([nodes.map(n=>[n.id,n.label,n.type]),edges.map(e=>[e.src,e.tgt])]);
+  useEffect(() => { setSimData(null); setSimPreview(false); setSimCoefficients({}); }, [simulationGraph]);
+  const simulationEdges = edges.map(e => e.src + '->' + e.tgt);
+  const validSimulation = Number.isSafeInteger(simSeed) && simSeed >= 0 && simSeed <= 2147483647 &&
+    simulationEdges.every(k=>simCoefficients[k] !== '' && Number.isFinite(Number(simCoefficients[k] ?? 0.5)));
+
   const [simPreview, setSimPreview] = useState(false);
   
   // Dark mode state
@@ -2298,6 +2306,8 @@ function DAGStudio() {
     };
     window.__DAG_STUDIO_WEBMCP__ = { status: 'registering', apiSource, registered: [], error: null };
     registerDagStudioWebMCP(modelContext, {
+      confirmAction: (name, input) => allowAgentChanges.current &&
+        window.confirm("Allow this agent action on the current canvas?\n" + name + "\n" + JSON.stringify(input)) ,
       nodesRef,
       edgesRef,
       exposureRef,
@@ -2313,6 +2323,7 @@ function DAGStudio() {
       onSimulation: result => {
         setSimSampleSize(result.sampleSize);
         setSimSeed(result.seed);
+        setSimCoefficients(result.coefficients);
         setSimData(result);
         setOpenSections(previous => ({ ...previous, simulation: true }));
         setSimPreview(true);
@@ -2527,31 +2538,9 @@ function DAGStudio() {
         // Route through the same parseDagitty + reconcileDagFromCode pipe the R
         // console and URL importer use (wrap raw DSL as the R importer does).
         const dag = parseDagitty(`dagitty('${dsl.replace(/'/g, "\\'")}')`);
-        // Deterministic orphan repair. Prompt wording alone does not reliably
-        // stop the model from declaring a variable and never connecting it, so
-        // any node left with no edges is wired as a confounder (a common cause
-        // of both exposure and outcome). This makes the DAG usable as-is; it is
-        // a default, not a truth claim, and the identification engine flags any
-        // that cause overadjustment. Requires both poles to attach to.
-        const connectedIds = () => {
-          const s = new Set();
-          dag.edges.forEach(e => { s.add(e.src); s.add(e.tgt); });
-          return s;
-        };
-        const autoWired = [];
-        if (dag.exposure && dag.outcome) {
-          const connected = connectedIds();
-          dag.nodes.forEach(n => {
-            if (n.id !== dag.exposure && n.id !== dag.outcome && !connected.has(n.id)) {
-              dag.edges.push({ src: n.id, tgt: dag.exposure });
-              dag.edges.push({ src: n.id, tgt: dag.outcome });
-              autoWired.push(n.label || n.id);
-            }
-          });
-        }
-        // Anything still unconnected (only when exposure/outcome is missing, so
-        // there was nothing to attach it to) is surfaced for manual wiring.
-        const stillOrphan = (() => { const c = connectedIds(); return dag.nodes.filter(n => !c.has(n.id)).map(n => n.label || n.id); })();
+        // An isolated node records an unresolved causal assumption.
+        const connected = new Set(dag.edges.flatMap(e => [e.src,e.tgt]));
+        const stillOrphan = dag.nodes.filter(n=>!connected.has(n.id)).map(n=>n.label || n.id);
         // Exposure/outcome on a shared axis, other variables haloed around them.
         const layout = radialCausalLayout(dag.nodes, dag.exposure, dag.outcome);
         const res = reconcileDagFromCode(dag, 'ai', layout);
@@ -2563,8 +2552,7 @@ function DAGStudio() {
         setConsoleErr(false);
         setConsoleOutput(
           `Built ${res.nodes} nodes and ${res.edges} edges from your question.` +
-          (autoWired.length ? `\n\nConnected as confounders by default (review whether each is truly a common cause, or instead a mediator or collider): ${autoWired.join(', ')}` : '') +
-          (stillOrphan.length ? `\n\nStill unconnected (no exposure/outcome to attach to): ${stillOrphan.join(', ')}` : '') +
+          (stillOrphan.length ? `\n\nReview causal roles before analysis. Unconnected variables: ${stillOrphan.join(', ')}` : '') +
           (extra ? `\n\nConfounders worth considering (not added): ${extra}` : '') +
           `\n\nReview every node and arrow. The assistant proposes a starting point, not a verified causal structure.`
         );
@@ -3508,6 +3496,8 @@ function DAGStudio() {
   }, v === 'about' ? 'About' : v === 'studio' ? 'Studio' : v === 'validation' ? 'Validation' : v === 'ai' ? 'AI DAG Assistant' : v === 'library' ? 'Education Library' : 'FAQ'))), /*#__PURE__*/React.createElement("div", {
     className: "nav-right"
   }, /*#__PURE__*/React.createElement("span", { id: "canvas-mcp-control" }),
+    React.createElement("label",{style:{fontSize:12,cursor:"pointer"},title:"Off by default. Each edit or simulation also requires confirmation."},
+      React.createElement("input",{type:"checkbox",defaultChecked:false,onChange:e=>{allowAgentChanges.current=e.target.checked;}})," Allow agent changes"),
     /*#__PURE__*/React.createElement("div", { className: "nav-proto", title: webmcpStatus === 'ready' ? 'Nine agent tools are connected to this canvas' : webmcpStatus === 'registration-error' ? 'The browser exposed WebMCP, but one or more tools were rejected. See the browser console or window.__DAG_STUDIO_WEBMCP__.' : webmcpStatus === 'api-missing' ? 'This browser session exposes neither the current document.modelContext API nor the earlier navigator.modelContext API.' : 'Checking WebMCP availability…' }, webmcpStatus === 'ready' ? "WebMCP connected" : webmcpStatus === 'registration-error' ? "WebMCP error" : webmcpStatus === 'api-missing' ? "WebMCP unavailable" : "Checking WebMCP…"),
     /*#__PURE__*/React.createElement("div", {
       className: "theme-toggle",
@@ -4698,11 +4688,11 @@ SHOW_EFFECT_MODIFICATION && modifiers.length > 0 && /*#__PURE__*/React.createEle
           ),
           /*#__PURE__*/React.createElement("div", { style: { background: 'rgba(255,255,255,0.6)', borderRadius: 5, padding: '6px 8px' } },
             /*#__PURE__*/React.createElement("div", { style: { fontWeight: 600, marginBottom: 2 } }, "Child Nodes"),
-            /*#__PURE__*/React.createElement("code", { style: { fontSize: 10, color: '#581c87' } }, "X = Σ 0.5·Pᵢ + ε")
+            /*#__PURE__*/React.createElement("code", { style: { fontSize: 10, color: '#581c87' } }, "X = Σ βᵢ·Pᵢ + ε")
           ),
           /*#__PURE__*/React.createElement("div", { style: { background: 'rgba(255,255,255,0.6)', borderRadius: 5, padding: '6px 8px' } },
             /*#__PURE__*/React.createElement("div", { style: { fontWeight: 600, marginBottom: 2 } }, "Edge Coefficients"),
-            /*#__PURE__*/React.createElement("code", { style: { fontSize: 10, color: '#581c87' } }, "β = 0.5")
+            /*#__PURE__*/React.createElement("code", { style: { fontSize: 10, color: '#581c87' } }, "Default β = 0.5")
           ),
           /*#__PURE__*/React.createElement("div", { style: { background: 'rgba(255,255,255,0.6)', borderRadius: 5, padding: '6px 8px' } },
             /*#__PURE__*/React.createElement("div", { style: { fontWeight: 600, marginBottom: 2 } }, "Error Term"),
@@ -4716,7 +4706,7 @@ SHOW_EFFECT_MODIFICATION && modifiers.length > 0 && /*#__PURE__*/React.createEle
     /*#__PURE__*/React.createElement("select", {
       className: "sel",
       value: simSampleSize,
-      onChange: e => setSimSampleSize(Number(e.target.value)),
+      onChange: e => { setSimSampleSize(Number(e.target.value)); setSimData(null); },
       style: { marginBottom: 10 }
     },
       [100, 500, 1000, 2500, 5000, 10000].map(n => 
@@ -4724,23 +4714,37 @@ SHOW_EFFECT_MODIFICATION && modifiers.length > 0 && /*#__PURE__*/React.createEle
       )
     ),
     
+    edges.length > 0 && React.createElement("details", {style:{marginBottom:12,fontSize:12}},
+      React.createElement("summary",{style:{cursor:"pointer",fontWeight:600}},"Edge coefficients"),
+      edges.map(({src,tgt},i) => {
+        const k = simulationEdges[i];
+        const name = id => nodes.find(n=>n.id===id)?.label || id;
+        return React.createElement("label",{key:k,style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginTop:6,overflowWrap:"anywhere"}},
+          name(src)+" → "+name(tgt),
+          React.createElement("input",{type:"number",step:"any",className:"inp",style:{width:78,flexShrink:0},
+            value:simCoefficients[k] ?? 0.5,
+            onChange:e=>{setSimCoefficients({...simCoefficients,[k]:e.target.value});setSimData(null);}}));
+      })),
+    !validSimulation && React.createElement("div",{role:"alert"},"Enter numeric coefficients and a whole seed from 0 to 2147483647."),
     /*#__PURE__*/React.createElement("div", { className: "fl" }, "Random Seed"),
     /*#__PURE__*/React.createElement("input", {
       className: "inp",
       type: "number",
       value: simSeed,
-      onChange: e => setSimSeed(Number(e.target.value)),
+      min: 0, max: 2147483647, step: 1,
+      onChange: e => { setSimSeed(e.target.value === "" ? "" : Number(e.target.value)); setSimData(null); },
       style: { marginBottom: 12 }
     }),
     
     /*#__PURE__*/React.createElement("button", {
       className: "gen-btn",
-      disabled: nodes.length === 0,
+      disabled: nodes.length === 0 || !validSimulation || hasCycle(nodes, edges),
       onClick: () => {
         const nodeMap = {};
         nodes.forEach(n => nodeMap[n.id] = n);
-        const result = simulateData(nodes, edges, simSampleSize, simSeed);
-        setSimData({ ...result, nodeMap });
+        const coefficients = Object.fromEntries(simulationEdges.map(k=>[k,Number(simCoefficients[k] ?? 0.5)]));
+        const result = simulateData(nodes, edges, simSampleSize, simSeed, coefficients);
+        setSimData({ ...result, nodeMap, coefficients, seed: simSeed });
         setSimPreview(true);
       },
       style: { margin: 0, width: '100%', background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)' }
@@ -4781,6 +4785,16 @@ SHOW_EFFECT_MODIFICATION && modifiers.length > 0 && /*#__PURE__*/React.createEle
         }, "Download CSV")
       ),
       
+      React.createElement("button", {className:"btn",style:{marginTop:8,fontSize:11},onClick:()=>{
+        const settings = {engine:ENGINE_SEMVER,rng:SIMULATION_RNG,model:"linear_gaussian_sem",
+          seed:simData.seed,n:simData.data.length,coefficients:simData.coefficients,
+          nodes:nodes.map(({id,label,type})=>({id,label,type})),edges:edges.map(({src,tgt})=>({src,tgt})),
+          exposure,outcome,adjustment_set:[...adjustedZ],order:simData.order};
+        const link=document.createElement("a");
+        link.href=URL.createObjectURL(new Blob([JSON.stringify(settings,null,2)],{type:"application/json"}));
+        link.download="dag-simulation.json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+      }},"Download settings"),
+      React.createElement("p",{style:{fontSize:11,lineHeight:1.45}},"Errors compare one simulated estimate with the known total effect. Average errors across independent runs to estimate bias."),
       // Show regression analysis if exposure/outcome set
       exposure && outcome && /*#__PURE__*/React.createElement("div", { style: { marginTop: 12, padding: '12px 14px', background: 'linear-gradient(135deg, var(--bg-tertiary) 0%, var(--bg-primary) 100%)', borderRadius: 8, border: '1px solid #d8dbe1' } },
         /*#__PURE__*/React.createElement("div", { style: { fontSize: 10, fontWeight: 700, color: '#555861', letterSpacing: '.08em', textTransform: 'uppercase', marginBottom: 10 } }, "Causal Effect Estimation"),
@@ -4803,7 +4817,7 @@ SHOW_EFFECT_MODIFICATION && modifiers.length > 0 && /*#__PURE__*/React.createEle
             /*#__PURE__*/React.createElement("div", { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', background: '#fff', borderRadius: 6, marginBottom: 6, border: '1px solid #d8dbe1' } },
               /*#__PURE__*/React.createElement("div", null,
                 /*#__PURE__*/React.createElement("div", { style: { fontSize: 11, fontWeight: 600, color: '#1a1d24' } }, "True Causal Effect"),
-                /*#__PURE__*/React.createElement("div", { style: { fontSize: 9, color: 'var(--text-muted)' } }, "From DAG structure (β = 0.5 per edge)")
+                /*#__PURE__*/React.createElement("div", { style: { fontSize: 9, color: 'var(--text-muted)' } }, "From the specified paths and coefficients")
               ),
               /*#__PURE__*/React.createElement("span", { style: { fontSize: 14, fontWeight: 700, color: '#0f172a', fontFamily: "'IBM Plex Mono', monospace" } }, trueEffect.toFixed(3))
             ),
@@ -4815,8 +4829,8 @@ SHOW_EFFECT_MODIFICATION && modifiers.length > 0 && /*#__PURE__*/React.createEle
                 /*#__PURE__*/React.createElement("div", { style: { fontSize: 9, color: '#555861', fontFamily: "'IBM Plex Mono', monospace" } }, outLabel, " ~ ", expLabel)
               ),
               /*#__PURE__*/React.createElement("div", { style: { textAlign: 'right' } },
-                /*#__PURE__*/React.createElement("div", { style: { fontSize: 14, fontWeight: 700, color: Math.abs(crudeBias) > 0.05 ? '#dc2626' : '#16a34a', fontFamily: "'IBM Plex Mono', monospace" } }, crudeEst.toFixed(3)),
-                Math.abs(crudeBias) > 0.05 && /*#__PURE__*/React.createElement("div", { style: { fontSize: 9, color: '#dc2626', fontWeight: 600 } }, "Bias: ", crudeBias > 0 ? '+' : '', crudeBias.toFixed(3))
+                /*#__PURE__*/React.createElement("div", { style: { fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', fontFamily: "'IBM Plex Mono', monospace" } }, crudeEst.toFixed(3)),
+                /*#__PURE__*/React.createElement("div", { style: { fontSize: 9, color: 'var(--text-muted)', fontWeight: 600 } }, "Error: ", crudeBias > 0 ? '+' : '', crudeBias.toFixed(3))
               )
             ),
             
@@ -4827,9 +4841,9 @@ SHOW_EFFECT_MODIFICATION && modifiers.length > 0 && /*#__PURE__*/React.createEle
                 /*#__PURE__*/React.createElement("div", { style: { fontSize: 9, color: '#555861', fontFamily: "'IBM Plex Mono', monospace" } }, outLabel, " ~ ", expLabel, " + {", Z.map(z => nodes.find(n=>n.id===z)?.label).join(', '), "}")
               ),
               /*#__PURE__*/React.createElement("div", { style: { textAlign: 'right' } },
-                /*#__PURE__*/React.createElement("div", { style: { fontSize: 14, fontWeight: 700, color: Math.abs(adjBias) > 0.05 ? '#dc2626' : '#16a34a', fontFamily: "'IBM Plex Mono', monospace" } }, adjEst.toFixed(3)),
-                /*#__PURE__*/React.createElement("div", { style: { fontSize: 9, color: Math.abs(adjBias) > 0.05 ? '#dc2626' : '#16a34a', fontWeight: 600 } }, 
-                  Math.abs(adjBias) <= 0.05 ? '✓ Unbiased' : 'Bias: ' + (adjBias > 0 ? '+' : '') + adjBias.toFixed(3)
+                /*#__PURE__*/React.createElement("div", { style: { fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', fontFamily: "'IBM Plex Mono', monospace" } }, adjEst.toFixed(3)),
+                /*#__PURE__*/React.createElement("div", { style: { fontSize: 9, color: 'var(--text-primary)', fontWeight: 600 } },
+                  'Error: ' + (adjBias > 0 ? '+' : '') + adjBias.toFixed(3)
                 )
               )
             ),
@@ -4992,7 +5006,7 @@ SHOW_EFFECT_MODIFICATION && modifiers.length > 0 && /*#__PURE__*/React.createEle
       /*#__PURE__*/React.createElement("strong", null, simData.data.length.toLocaleString()), " obs × ", 
       /*#__PURE__*/React.createElement("strong", null, simData.order.length), " vars"
     ),
-    /*#__PURE__*/React.createElement("span", { style: { fontSize: window.innerWidth < 500 ? 10 : 11, color: 'var(--text-muted)' } }, "Seed: ", simSeed),
+    /*#__PURE__*/React.createElement("span", { style: { fontSize: window.innerWidth < 500 ? 10 : 11, color: 'var(--text-muted)' } }, "Seed: ", simData.seed),
     /*#__PURE__*/React.createElement("button", {
       onClick: () => {
         const csv = dataToCSV(simData.data, simData.order, simData.nodeMap);

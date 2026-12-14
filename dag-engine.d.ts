@@ -139,6 +139,7 @@ export interface ParsedDagitty {
   warnings: string[];
 }
 
+export const SIMULATION_RNG: string;
 export const ENGINE_SEMVER: string;
 
 // ─── Graph traversal ────────────────────────────────────────────────────────

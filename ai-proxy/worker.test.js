@@ -41,6 +41,8 @@ test('question in, dagitty out: instructions are composed server-side', async ()
     assert.ok(!text.includes('poem'), 'only the graph and CONFOUNDERS line are returned');
     assert.equal(h.calls.length, 1);
     const sent = h.calls[0];
+    assert.ok(sent.url.endsWith('/gemini-3.5-flash-lite:generateContent'));
+    assert.equal('temperature' in sent.body.generationConfig, false);
     assert.equal(sent.body.systemInstruction.parts[0].text, SYSTEM_INSTRUCTIONS);
     assert.equal(sent.body.contents[0].parts[0].text, 'Research question: Does smoking cause lung cancer?');
     assert.ok(!sent.url.includes('SECRET'), 'API key must not be in the URL');

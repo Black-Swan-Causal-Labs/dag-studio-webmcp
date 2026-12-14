@@ -23,14 +23,11 @@ const ALLOWED_ORIGINS = [
 
 // Model is pinned here, server-side, so a caller cannot redirect the key to an
 // expensive model. Keep this to a free-tier / lightweight model.
-const MODEL = 'gemini-2.5-flash';
+const MODEL = 'gemini-3.5-flash-lite';
 
 // A research question, not a document.
 export const MAX_QUESTION_CHARS = 1500;
 
-// Low temperature keeps the DAG faithful to the question; the ceiling gives room
-// for a dagitty graph plus a short confounder-suggestion note.
-const TEMPERATURE = 0.2;
 const MAX_OUTPUT_TOKENS = 2048;
 
 // The model's ONLY job is to turn the question into a dagitty DAG that stays
@@ -41,8 +38,8 @@ STRICT RULES:
 - Stay faithful to the research question. Do not invent an exposure or outcome that was not asked about.
 - Tag the primary exposure with [exposure] and the primary outcome with [outcome].
 - Add only variables that are causally justified for THIS question: established confounders, mediators on the causal path, and relevant colliders. Prefer well-established domain variables over speculation.
-- Every variable you declare MUST participate in at least one directed edge. Never output an isolated node with no arrows.
-- If the question names variables the researchers adjusted for, controlled for, matched on, or "accounted for", include EACH one and connect it by its causal role. Default each to a confounder, drawing an edge from it into BOTH the exposure and the outcome, unless it is clearly a mediator (it lies on the exposure->outcome path) or a collider (a shared effect of the exposure and the outcome). Draw the causal structure, not the analysis plan: represent what causes what, and let the identification tooling decide what to adjust for. Do not drop any named variable and do not leave any unconnected. For example, for "the effect of X on Y, accounting for A, B, and C", emit A -> X, A -> Y, B -> X, B -> Y, C -> X, C -> Y (unless one is genuinely a mediator or collider); never leave A, B, or C as a bare declaration.
+- Adjustment history alone does not establish a causal role. Never infer common causes solely from an adjustment list.
+- Respect timing. Distinguish baseline measurements from downstream mediators, selection variables and post-treatment measurements. Include named variables with uncertain roles as isolated nodes pending human review. Do not invent arrows to connect them.
 - Use short, readable node labels made of letters and digits only, with no spaces (write LungCancer, not Lung Cancer). Draw directed edges with -> only.
 - Do NOT simulate data, cite literature, fetch anything, or add commentary inside the graph.
 
@@ -147,7 +144,7 @@ export default {
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTIONS }] },
           contents: [{ role: 'user', parts: [{ text: 'Research question: ' + question }] }],
-          generationConfig: { temperature: TEMPERATURE, maxOutputTokens: MAX_OUTPUT_TOKENS },
+          generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS },
         }),
       });
     } catch (e) {

@@ -3,18 +3,14 @@
 //
 // DAG Studio analytical engine.
 //
-// Pure ESM module. No runtime dependencies. Lifted verbatim from index.html
-// with one exception: simulateData and boxMullerRandom take an injected RNG
-// instead of swapping Math.random globally. The LCG formula, call ordering,
-// and edge-coefficient handling are unchanged, so seeded outputs are
-// bit-identical to the pre-refactor implementation (verified by
-// dag-engine.test.js against dag-engine.simulate-baseline.json).
-//
+// Pure ESM module. No runtime dependencies.
+// Seeded simulation streams are versioned. Replaying pre-0.4 results requires
+// the earlier engine, which produced short repeating sequences.
 // Imported by:
 //   - index.html (browser canvas)
 //   - dag-engine.test.js (Node validation suite)
 
-export const ENGINE_SEMVER = '0.3.0';
+export const ENGINE_SEMVER = '0.4.0';
 
 // ─── Graph traversal ────────────────────────────────────────────────────────
 
@@ -259,7 +255,7 @@ export function checkAdjustmentSet(exp, out, Z, nodes, edges) {
   const latentMembers = members.filter(z => latent.has(z));
   const containsEndpoint = members.includes(exp) || members.includes(out);
   return {
-    valid: blocksBackdoor && descendantsOfExposure.length === 0 && !containsEndpoint,
+    valid: latentMembers.length === 0 && blocksBackdoor && descendantsOfExposure.length === 0 && !containsEndpoint,
     blocksBackdoor,
     descendantsOfExposure,
     latentMembers
@@ -432,16 +428,28 @@ export function hasCycle(nodes, edges) {
   });
 }
 
-// Linear congruential generator matching the previous in-place Math.random
-// override (multiplier 1103515245, increment 12345, modulus 2^31). Pulled out
-// so simulateData can build a per-call rng instead of swapping Math.random
-// globally. The constants and call order are unchanged from the previous
-// implementation, so byte-equivalence with the captured baseline holds.
+// xoshiro128** (Blackman & Vigna), seeded with four MurmurHash3-fmixed
+// Weyl increments. Math.imul preserves the low 32 bits of each product.
+// https://prng.di.unimi.it/xoshiro128starstar.c
+export const SIMULATION_RNG = 'xoshiro128ss-fmix32-v1';
 export function makeSeededRandom(seed) {
-  let s = seed;
+  if (!Number.isSafeInteger(seed)) throw new RangeError('Seed must be a safe integer');
+  let state = seed >>> 0;
+  const high = Math.floor(seed / 4294967296) >>> 0;
+  function nextWord() {
+    state = (state + 0x9e3779b9) >>> 0;
+    let z = Math.imul(state ^ (state >>> 16), 0x85ebca6b);
+    z = Math.imul(z ^ (z >>> 13), 0xc2b2ae35);
+    return z ^ (z >>> 16);
+  }
+  let a = nextWord(), b = nextWord(), c = nextWord() ^ high, d = nextWord();
+  const rotl = (x, k) => (x << k) | (x >>> (32 - k));
   return () => {
-    s = (s * 1103515245 + 12345) & 0x7fffffff;
-    return s / 0x7fffffff;
+    const result = Math.imul(rotl(Math.imul(b, 5), 7), 9) >>> 0;
+    const t = b << 9;
+    c ^= a; d ^= b; b ^= c; a ^= d;
+    c ^= t; d = rotl(d, 11);
+    return result / 4294967296;
   };
 }
 
