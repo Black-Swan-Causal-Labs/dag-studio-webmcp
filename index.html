@@ -2463,7 +2463,7 @@ function DAGStudio() {
         if (d.stdout) parts.push(d.stdout.trimEnd());
         if (d.status === 'ok' && d.dag) {
           const res = reconcileDagFromCode(d.dag, 'python');
-          if (res.applied) parts.push(`Applied ${res.nodes} nodes and ${res.edges} edges to canvas. Canvas modifiers cleared.`);
+          if (res.applied) parts.push(`Applied ${res.nodes} node${res.nodes === 1 ? '' : 's'} and ${res.edges} edge${res.edges === 1 ? '' : 's'} to canvas.`);
         } else if (d.stderr) {
           parts.push(d.stderr.trimEnd());
         }
@@ -2518,7 +2518,7 @@ function DAGStudio() {
         const extra = extractConfounders(reply);
         setConsoleErr(false);
         setConsoleOutput(
-          `Built ${res.nodes} nodes and ${res.edges} edges from your question.` +
+          `Built ${res.nodes} node${res.nodes === 1 ? '' : 's'} and ${res.edges} edge${res.edges === 1 ? '' : 's'} from your question.` +
           (stillOrphan.length ? `\n\nReview causal roles before analysis. Unconnected variables: ${stillOrphan.join(', ')}` : '') +
           (extra ? `\n\nConfounders worth considering (not added): ${extra}` : '') +
           `\n\nCheck the timing and direction of each arrow before choosing an adjustment set.`
@@ -2558,7 +2558,7 @@ function DAGStudio() {
           : '';
         setConsoleOutput(
           (res.applied
-            ? `Applied ${res.nodes} nodes and ${res.edges} edges to canvas. Canvas modifiers cleared.`
+            ? `Applied ${res.nodes} node${res.nodes === 1 ? '' : 's'} and ${res.edges} edge${res.edges === 1 ? '' : 's'} to canvas.`
             : (res.reason || 'Could not apply DAG.')) + notes
         );
       } catch (err) {
@@ -4163,11 +4163,11 @@ function DAGStudio() {
     className: "sb"
   },
     /*#__PURE__*/React.createElement("span", { className: "stats-item" },
-      /*#__PURE__*/React.createElement("strong", null, nodes.length), " nodes"
+      /*#__PURE__*/React.createElement("strong", null, nodes.length), nodes.length === 1 ? " node" : " nodes"
     ),
     /*#__PURE__*/React.createElement("span", { className: "stats-sep" }),
     /*#__PURE__*/React.createElement("span", { className: "stats-item" },
-      /*#__PURE__*/React.createElement("strong", null, edges.length), " edges"
+      /*#__PURE__*/React.createElement("strong", null, edges.length), edges.length === 1 ? " edge" : " edges"
     ),
     analysis && analysis.backdoor.length > 0 && /*#__PURE__*/React.createElement(React.Fragment, null,
       /*#__PURE__*/React.createElement("span", { className: "stats-sep" }),
@@ -4177,7 +4177,7 @@ function DAGStudio() {
     ),
     analysis && analysis.sets && analysis.sets.length > 0 && /*#__PURE__*/React.createElement(React.Fragment, null,
       /*#__PURE__*/React.createElement("span", { className: "stats-sep" }),
-      /*#__PURE__*/React.createElement("span", { className: "stats-item success" }, "Identified")
+      /*#__PURE__*/React.createElement("span", { className: "stats-item success" }, "Adjustment set found")
     ),
     viewTransform.scale !== 1 && /*#__PURE__*/React.createElement(React.Fragment, null,
       /*#__PURE__*/React.createElement("span", { className: "stats-sep" }),
@@ -4283,10 +4283,10 @@ function DAGStudio() {
   }, "×"), /*#__PURE__*/React.createElement("div", {
     className: "mobile-stats"
   },
-    /*#__PURE__*/React.createElement("div", { className: "mobile-stat" }, /*#__PURE__*/React.createElement("strong", null, nodes.length), " nodes"),
-    /*#__PURE__*/React.createElement("div", { className: "mobile-stat" }, /*#__PURE__*/React.createElement("strong", null, edges.length), " edges"),
+    /*#__PURE__*/React.createElement("div", { className: "mobile-stat" }, /*#__PURE__*/React.createElement("strong", null, nodes.length), nodes.length === 1 ? " node" : " nodes"),
+    /*#__PURE__*/React.createElement("div", { className: "mobile-stat" }, /*#__PURE__*/React.createElement("strong", null, edges.length), edges.length === 1 ? " edge" : " edges"),
     analysis && analysis.backdoor && /*#__PURE__*/React.createElement("div", { className: `mobile-stat ${analysis.backdoor.length > 0 ? 'danger' : ''}` }, /*#__PURE__*/React.createElement("strong", null, analysis.backdoor.length), " backdoor"),
-    analysis && analysis.sets && /*#__PURE__*/React.createElement("div", { className: `mobile-stat ${analysis.sets.length > 0 ? 'success' : 'danger'}` }, analysis.sets.length > 0 ? 'Identified' : 'Not identified')
+    analysis && analysis.sets && /*#__PURE__*/React.createElement("div", { className: `mobile-stat ${analysis.sets.length > 0 ? 'success' : 'danger'}` }, analysis.sets.length > 0 ? 'Set found' : 'No measured set')
   ), /*#__PURE__*/React.createElement("div", {
     className: "pn-scroll"
   }, /*#__PURE__*/React.createElement("div", {
