@@ -617,37 +617,6 @@ import dagre from '@dagrejs/dagre';
 const AI_PROXY_URL = 'https://dag-studio-ai-proxy.jdiazdecaro.workers.dev';
 const aiEnabled = () => !!AI_PROXY_URL;
 
-// The model's ONLY job is to turn the question into a dagitty DAG that stays
-// faithful to it, plus an optional short note of confounders worth considering.
-// Structural roles (confounder/mediator/collider) and layout are computed by the
-// engine, so the model only has to name variables and draw arrows.
-const buildDagPrompt = (question) => `You are a causal-inference assistant embedded in DAG Studio. Your ONLY task is to translate the researcher's question into a causal directed acyclic graph (DAG) in dagitty syntax.
-
-STRICT RULES:
-- Stay faithful to the research question. Do not invent an exposure or outcome that was not asked about.
-- Tag the primary exposure with [exposure] and the primary outcome with [outcome].
-- Add only variables that are causally justified for THIS question: established confounders, mediators on the causal path, and relevant colliders. Prefer well-established domain variables over speculation.
-- Adjustment history alone does not establish a causal role. Never infer common causes solely from an adjustment list.
-- Respect timing. Distinguish baseline measurements from downstream mediators, selection variables and post-treatment measurements. Include named variables with uncertain roles as isolated nodes pending human review. Do not invent arrows to connect them.
-- Use short, readable node labels made of letters and digits only, with no spaces (write LungCancer, not Lung Cancer). Draw directed edges with -> only.
-- Do NOT simulate data, cite literature, fetch anything, or add commentary inside the graph.
-
-OUTPUT EXACTLY these two parts and nothing else:
-1) A fenced code block labelled dagitty with a single graph, for example:
-\`\`\`dagitty
-dag {
-  Smoking [exposure]
-  LungCancer [outcome]
-  Age
-  Smoking -> LungCancer
-  Age -> Smoking
-  Age -> LungCancer
-}
-\`\`\`
-2) After the block, one line starting "CONFOUNDERS:" listing up to 5 additional potential confounders NOT already in the DAG that the researcher might consider (comma-separated), or "CONFOUNDERS: none".
-
-Research question: ${question}`;
-
 // Pull the dagitty graph out of the reply, tolerant of fencing or its absence.
 const extractDagitty = (text) => {
   if (!text) return '';
@@ -667,14 +636,11 @@ const extractConfounders = (text) => {
 // Call the proxy: POST {question} -> {text}. The Worker composes the
 // instructions itself and returns only a dagitty graph (see ai-proxy/worker.js),
 // so it cannot be used as a general-purpose prompt relay.
-// `prompt` is sent alongside only so a not-yet-redeployed Worker (which reads
-// `prompt`) keeps working; the current Worker ignores it. Remove `prompt` and
-// buildDagPrompt once the Worker has been redeployed.
 const callAI = (question) =>
   fetch(AI_PROXY_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question, prompt: buildDagPrompt(question) }),
+    body: JSON.stringify({ question }),
   }).then(async (r) => {
     const raw = await r.text();
     let d = null; try { d = JSON.parse(raw); } catch (_) {}
@@ -766,7 +732,7 @@ const LIBRARY = [{
   name: 'Classic Confounding',
   tag: 'Confounding',
   color: '#e8972a',
-  description: 'A confounder is a common cause of both the exposure and outcome, creating a spurious association. Adjustment for the confounder closes the backdoor path and yields an unbiased estimate of the causal effect.',
+  description: 'A confounder is a common cause of both the exposure and outcome, creating a spurious association. Adjusting for this common cause blocks that path. Check whether other sources of bias remain.',
   refs: [{
     title: 'Causal diagrams for epidemiologic research',
     cite: 'Greenland, Pearl & Robins · Epidemiology 1999',
@@ -1516,10 +1482,10 @@ function RefPanel({
 }
 function AboutView() {
   const paras = [
-    { lead: "What it is.", body: "DAG Studio is a browser-based editor for causal directed acyclic graphs, built for epidemiologists, pharmacoepidemiologists, and real-world evidence researchers. It pairs an interactive canvas with a working causal inference engine, a bilingual Python and R console, synthetic-data simulation, and a training library, so you can draw a causal diagram, see what it implies for identification, and move between the canvas and your own code in either direction." },
-    { lead: "Who it is for.", body: "On multidisciplinary teams, causal literacy varies across statisticians, clinicians, and regulatory scientists, and the tool is designed to meet each of them where they are: draw on the canvas and read the generated code, or paste your code and get the canvas back." },
-    { lead: "What is inside.", body: "The identification engine enumerates backdoor paths and minimal sufficient adjustment sets using Pearl's d-separation rules, and its results are checked against canonical test cases under the Validation tab. The AI DAG Assistant turns a plain-language research question into a starting diagram. The Education Library collects canonical DAG archetypes with primary references, and the simulation tools generate synthetic data consistent with your graph for teaching and testing." },
-    { lead: "Provenance and status.", body: "DAG Studio is a prototype from Black Swan Causal Labs, released under the Apache License 2.0 and under active development. It is designed to produce the kind of causal-diagram artifact described in FDA's draft guidance on non-interventional studies for real-world evidence, but it does not claim to satisfy or guarantee compliance with any regulatory expectation. A preprint describing the methodology in full is in preparation." }
+    { lead: "What it does.", body: "DAG Studio helps researchers draw causal diagrams, examine adjustment choices and explain the assumptions behind an observational study. Build a graph on the canvas, import diagram code in Python or R, or start with an AI-generated draft." },
+    { lead: "How to start.", body: "Choose the exposure and outcome, then draw arrows from causes to effects. Open Adjustment Guidance to inspect backdoor paths and candidate adjustment sets for the total effect. Use the Education Library to explore common study designs." },
+    { lead: "Explore the assumptions.", body: "Data Simulation generates continuous synthetic variables under a linear Gaussian model. Change an arrow’s coefficient, keep the seed fixed and compare estimates. Download the settings alongside the CSV to record the graph, model and seed." },
+    { lead: "Project status.", body: "Black Swan Causal Labs develops DAG Studio under the Apache 2.0 license. The causal engine is at version 0.4.0. A methods preprint is in preparation." },
   ];
   return /*#__PURE__*/React.createElement("div", {
     className: "validation-container",
@@ -1542,10 +1508,11 @@ function AboutView() {
 function FAQView() {
   const faqs = [
     { q: "How is DAG Studio different from DAGitty?", a: "DAGitty is an excellent tool for researchers who already work fluently with d-separation and the backdoor criterion. DAG Studio targets the step before that: it pairs the same identification logic with a bilingual code console, an AI drafting assistant, data simulation, and a teaching library, so mixed-expertise teams can build and reason about causal diagrams together. The canvas and the generated code stay synchronized in both directions." },
-    { q: "Where does my data go? Is it private?", a: "The canvas, the identification engine, data simulation, and the R parser all run entirely in your browser, and nothing is uploaded. The one exception is the AI DAG Assistant: when you generate a diagram, only the research question you type is sent to an origin-locked proxy that forwards it to the model. Because that model currently runs on a free tier, avoid pasting confidential or patient-identifiable text into the assistant." },
-    { q: "Is the causal engine validated?", a: "Yes. The Validation tab runs the engine against canonical test cases from Pearl (2009) and cross-checks backdoor-path enumeration and minimal adjustment sets against the dagitty reference implementation. The full pass and fail report is shown there." },
-    { q: "Can I trust the DAGs the AI DAG Assistant produces?", a: "Treat them as first drafts, not validated causal models. The assistant proposes a starting structure from your question, but whether that structure faithfully encodes the science is your judgment. The results DAG Studio computes are exactly correct for whatever graph sits on the canvas, so review every node and edge before relying on them." },
-    { q: "Can I use DAG Studio for a regulatory submission?", a: "DAG Studio is designed to produce the kind of causal-diagram artifact described in FDA's draft guidance on non-interventional studies, and to support the analyses around it. It does not claim to satisfy or guarantee compliance with any regulatory expectation. The guidance is non-binding and still in draft, and tool-based approaches have inherent limits, so use it as an aid to your methodology, not a substitute for it." },
+    { q: "Can an agent edit my graph?", a: "WebMCP starts in review mode. An agent can read the graph, analyze it, check an adjustment set or generate code. To permit edits or simulations, turn on Allow agent changes and review each request. Turn it off to return to review mode." },
+    { q: "Where does my data go?", a: "Drawing, graph calculations and simulations run in your browser. When you select Generate DAG, your question goes to Google Gemini through a Cloudflare Worker. Use public or hypothetical examples. Avoid confidential information and patient identifiers. A connected agent can read the graph. Share a bridge key only with a trusted client. Agent edits and simulations require you to enable changes and approve each action." },
+    { q: "What does the Validation tab check?", a: "It compares open backdoor path counts and minimal adjustment sets with expected results for 15 example graphs. Separate automated tests compare adjustment sets with dagitty. These checks cannot establish whether your graph captures the relevant causes." },
+    { q: "How should I review an AI draft?", a: "Confirm the exposure and outcome, check the timing of every variable and look for missing common causes. An adjustment list alone does not establish which variables are confounders. An unconnected variable needs review. The assistant drafts diagrams and does not search the literature." },
+    { q: "Can I use DAG Studio for a regulatory submission?", a: "You can export the diagram to document study assumptions. Explain why each arrow is plausible and how you chose the adjustment set. Using DAG Studio does not establish regulatory compliance." },
     { q: "Do I need to install anything?", a: "No. DAG Studio runs in the browser. Python executes in a sandboxed in-browser runtime that downloads once on first use and is cached afterward; R diagram code is parsed instantly with no runtime download." },
     { q: "Is it free and open source?", a: "Yes. DAG Studio is released under the Apache License 2.0 by Black Swan Causal Labs, and is an actively developed prototype. Feedback is welcome." }
   ];
@@ -1582,13 +1549,13 @@ function AIAssistantView() {
     style: { margin: 0, fontSize: 20, fontWeight: 800, color: '#1a1d24' }
   }, "AI DAG Assistant"), /*#__PURE__*/React.createElement("div", {
     style: { padding: '4px 12px', borderRadius: 20, fontWeight: 700, fontSize: 11, background: '#fef3c7', color: '#92400e' }
-  }, "generated drafts, not yet validated")), /*#__PURE__*/React.createElement("p", {
+  }, "Drafts require scientific review")), /*#__PURE__*/React.createElement("p", {
     style: { margin: '0 0 16px', fontSize: 14, color: '#1a1d24', lineHeight: 1.75 }
-  }, /*#__PURE__*/React.createElement("em", null, "What it does."), " The Studio console's AI DAG Assistant tab turns a plain-language research question into a starting causal DAG on the canvas: it tags the exposure and outcome and proposes the confounders, mediators, and colliders implied by the question, with the exposure and outcome placed on a shared axis and the remaining variables arranged around them. Its scope is deliberately narrow. It only drafts diagram structure, and cannot simulate data, run analyses, or retrieve literature."), /*#__PURE__*/React.createElement("p", {
+  }, /*#__PURE__*/React.createElement("em", null, "Describe your study."), " In Studio, open the AI DAG Assistant in the console. Name the population, exposure, comparator and outcome. Say when each variable was measured and which relationships you assume. Select Generate DAG to replace the current diagram with a draft. Save your work first."), /*#__PURE__*/React.createElement("p", {
     style: { margin: '0 0 16px', fontSize: 14, color: '#1a1d24', lineHeight: 1.75 }
-  }, /*#__PURE__*/React.createElement("em", null, "Model and privacy."), " Generation is performed by Google Gemini 3.5 Flash-Lite, reached through an origin-locked proxy that holds the API credential server-side, so no key is ever exposed in the browser. Only the research question you type is sent. Because generation currently uses a free-tier model, avoid pasting confidential or patient-identifiable information into the question."), /*#__PURE__*/React.createElement("p", {
+  }, /*#__PURE__*/React.createElement("em", null, "Protect your data."), " DAG Studio sends your question through a Cloudflare Worker to Google Gemini 3.5 Flash-Lite on the free tier. Use a hypothetical or public example. Leave out patient identifiers, confidential study details and unpublished data."), /*#__PURE__*/React.createElement("p", {
     style: { margin: 0, fontSize: 14, color: '#1a1d24', lineHeight: 1.75 }
-  }, /*#__PURE__*/React.createElement("em", null, "Status and validation."), " An AI-generated DAG is a first draft, not a validated causal model. The identification results DAG Studio reports are produced by the engine validated under the Validation tab and are exactly correct for whatever graph sits on the canvas, but whether that graph faithfully encodes the underlying science remains the researcher's judgment. Formal validation of the assistant itself, benchmarking its generated structures against expert-constructed reference DAGs, is planned and will be reported here.")));
+  }, /*#__PURE__*/React.createElement("em", null, "Review the arrows."), " A variable can play different roles depending on timing. Baseline HbA1c might influence treatment choice, while HbA1c measured after treatment could lie on the pathway to the outcome. Check each arrow and resolve unconnected variables before interpreting adjustment sets. The Validation tab tests the graph calculations. The assistant’s scientific accuracy has not been established.")));
 }
 
 function ValidationView() {
@@ -1654,18 +1621,18 @@ function ValidationView() {
       color: '#555861',
       lineHeight: 1.75
     }
-  }, "Validated against ", total, " canonical test cases drawn from Pearl (2009) and the primary causal inference literature. Each test specifies a DAG structure, an exposure\u2013outcome pair, and the expected backdoor paths and minimal adjustment sets.")), /*#__PURE__*/React.createElement("div", {
+  }, "Checked against ", total, " canonical test cases drawn from Pearl (2009) and the primary causal inference literature. Each test specifies a DAG structure, an exposure\u2013outcome pair, and the expected backdoor paths and minimal adjustment sets.")), /*#__PURE__*/React.createElement("div", {
     style: { marginBottom: 28 }
   },
     /*#__PURE__*/React.createElement("p", {
       style: { margin: '0 0 14px', fontSize: 14, color: '#1a1d24', lineHeight: 1.75 }
     },
       /*#__PURE__*/React.createElement("em", null, "Methodology and concordance."),
-      " DAG Studio's identification engine was validated against ",
+      " DAG Studio checks path counts and adjustment sets against expected results for ",
       total,
       " canonical test cases drawn from Pearl's ",
       /*#__PURE__*/React.createElement("em", null, "Causality: Models, Reasoning, and Inference"),
-      " (2nd ed., Cambridge University Press, 2009), using Definition 1.2.3 (d-separation) and Theorem 3.3.2 (backdoor criterion) as theoretical ground truth, and cross-checked against the dagitty R package (Textor et al., ",
+      " (2nd ed., Cambridge University Press, 2009), using d-separation and the backdoor criterion. Separate automated checks compare minimal adjustment sets against the JavaScript engine from dagitty (Textor et al., ",
       /*#__PURE__*/React.createElement("em", null, "Int. J. Epidemiol."),
       " 2016;45:1887\u20131894; ",
       /*#__PURE__*/React.createElement("a", {
@@ -1674,9 +1641,9 @@ function ValidationView() {
         rel: "noreferrer",
         style: { color: '#3d7a7a', textDecoration: 'none' }
       }, "doi:10.1093/ije/dyw341"),
-      ") as an independent reference implementation. Across the suite, all three sources agree: ",
+      "). The browser checks report ",
       /*#__PURE__*/React.createElement("strong", { style: { color: '#166534' } }, passed, "/", total, " test cases concordant"),
-      " for both backdoor-path enumeration and minimal sufficient adjustment sets."
+      " for open backdoor path counts and minimal adjustment sets. These checks do not evaluate the AI assistant."
     ),
     /*#__PURE__*/React.createElement("p", {
       style: { margin: '0 0 14px', fontSize: 14, color: '#1a1d24', lineHeight: 1.75 }
@@ -1688,7 +1655,7 @@ function ValidationView() {
       style: { margin: 0, fontSize: 14, color: '#1a1d24', lineHeight: 1.75 }
     },
       /*#__PURE__*/React.createElement("em", null, "Interpreting results."),
-      " Three tests (T06, T10, T15) return no valid adjustment set, the correct identification result when an unmeasured common cause renders the effect non-identifiable from observed covariates alone. This differs from the empty set {\u2205}, which appears as a valid adjustment set when no adjustment is needed. The distinction matters for analysis planning: an empty set means proceed without adjustment; no valid set means the back-door criterion fails and an alternative strategy (instrumental variable, frontdoor identification, or quantitative bias analysis) is required."
+      " In T06, T10 and T15, no measured adjustment set satisfies the backdoor criterion. Other identification strategies would require separate assessment. An empty adjustment set means the graph requires no adjustment for the total effect."
     )
   ), CATEGORY_ORDER.map(cat => {
     const catTests = byCategory[cat];
@@ -1989,7 +1956,7 @@ function ValidationView() {
       color: '#1e2f2f',
       lineHeight: 1.7
     }
-  }, "This validation can be independently reproduced using the supplementary scripts: ", /*#__PURE__*/React.createElement("code", { style: { background: '#d4e5e5', padding: '2px 6px', borderRadius: 4, fontSize: 11 } }, "dag-studio-concordance.R"), " (dagitty R) and ", /*#__PURE__*/React.createElement("code", { style: { background: '#d4e5e5', padding: '2px 6px', borderRadius: 4, fontSize: 11 } }, "dag-studio-headless-test.js"), " (Node.js). A preprint describing DAG Studio's methodology and validation is currently in preparation.")), /*#__PURE__*/React.createElement("div", {
+  }, "Reproduce the adjustment-set checks in the ", React.createElement("a",{href:"https://github.com/Black-Swan-Causal-Labs/dagstudio-mcp",target:"_blank",rel:"noreferrer"},"analytical MCP repository"), " with npm run concordance and npm run concordance:fuzz.")), /*#__PURE__*/React.createElement("div", {
     style: {
       borderTop: '1.5px solid #d8dbe1',
       paddingTop: 16,
@@ -2530,7 +2497,7 @@ function DAGStudio() {
         return;
       }
       setRuntimeBusy(true);
-      setConsoleOutput('Thinking… building a causal DAG from your question.');
+      setConsoleOutput('Drafting a graph from your question…');
       try {
         const reply = await callAI(question);
         const dsl = extractDagitty(reply);
@@ -2554,7 +2521,7 @@ function DAGStudio() {
           `Built ${res.nodes} nodes and ${res.edges} edges from your question.` +
           (stillOrphan.length ? `\n\nReview causal roles before analysis. Unconnected variables: ${stillOrphan.join(', ')}` : '') +
           (extra ? `\n\nConfounders worth considering (not added): ${extra}` : '') +
-          `\n\nReview every node and arrow. The assistant proposes a starting point, not a verified causal structure.`
+          `\n\nCheck the timing and direction of each arrow before choosing an adjustment set.`
         );
         // On mobile, close the sheet so the freshly generated DAG is visible on
         // the canvas (desktop keeps it open for side-by-side editing).
@@ -4290,7 +4257,7 @@ function DAGStudio() {
           }
         },
         placeholder: consoleLang === 'ai'
-          ? "Describe your research question in plain language, then click Generate DAG.\n\ne.g. In adults with type 2 diabetes, does metformin reduce the risk of major cardiovascular events compared with sulfonylureas?"
+          ? "Name the exposure, outcome and timing. Include known causal relationships.\n\nExample: Does starting treatment affect cardiovascular events? Age influences both treatment and events. HbA1c was measured six months after treatment began."
           : consoleLang === 'python'
           ? "# Build a DAG as networkx.DiGraph and assign to `dag`.\n# Optional: dag.graph['exposure'] = 'X'; dag.graph['outcome'] = 'Y'\n\nimport networkx as nx\ndag = nx.DiGraph()\ndag.add_edges_from([('X','Y')])"
           : "# Build a DAG with dagitty and assign to `dag`.\n\nlibrary(dagitty)\ndag <- dagitty('dag { X [exposure] Y [outcome] X -> Y }')"
@@ -4301,7 +4268,7 @@ function DAGStudio() {
       /*#__PURE__*/React.createElement("div", {
         className: `cn-output-body${consoleErr ? ' err' : ''}${!consoleOutput ? ' muted' : ''}`
       }, consoleOutput || (consoleLang === 'ai'
-        ? "Enter a research question above, then click Generate DAG to build a causal diagram."
+        ? "Use public or hypothetical examples only. Gemini receives your question. Generate DAG replaces the current graph."
         : "Click Run → Canvas to execute your code and build the DAG above."))
     )
   )
