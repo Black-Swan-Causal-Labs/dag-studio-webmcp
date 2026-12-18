@@ -1,5 +1,7 @@
 # DAG Studio WebMCP
 
+[![DOI: 10.5281/zenodo.25368702](https://zenodo.org/badge/DOI/10.5281/zenodo.25368702.svg)](https://doi.org/10.5281/zenodo.25368702)
+
 **A human–AI causal DAG workspace for the OpenAI 2026 WebMCP Challenge.**
 
 > The AI proposes. The researcher decides. The engine verifies.
