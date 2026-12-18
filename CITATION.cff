@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: >-
+  Please cite this software if you use it in your research.
+  This citation covers the WebMCP workspace and bridge. Cite the separate DAG Studio MCP Server if you also use its read-only analysis tools.
+type: software
+title: "DAG Studio WebMCP"
+authors:
+  - family-names: "Diaz-Decaro"
+    given-names: "John"
+    affiliation: "Black Swan Causal Labs"
+    orcid: "https://orcid.org/0000-0001-6487-2113"
+version: "1.0.0"
+license: Apache-2.0
+repository-code: "https://github.com/Black-Swan-Causal-Labs/dag-studio-webmcp"
+abstract: >-
+  DAG Studio WebMCP is a browser workspace for collaborative editing and analysis of causal directed acyclic graphs. Researchers and AI agents work on the same live canvas. Structured WebMCP tools allow agents to inspect and modify the graph while researchers can review and undo changes. The workspace shares the DAG Studio analytical engine with the separate read-only DAG Studio MCP Server.
+keywords:
+  - WebMCP
+  - causal inference
+  - directed acyclic graphs
+  - human-AI collaboration
+  - Model Context Protocol
