@@ -10,6 +10,7 @@ authors:
     affiliation: "Black Swan Causal Labs"
     orcid: "https://orcid.org/0000-0001-6487-2113"
 version: "1.0.0"
+doi: "10.5281/zenodo.25368702"
 license: Apache-2.0
 repository-code: "https://github.com/Black-Swan-Causal-Labs/dag-studio-webmcp"
 abstract: >-
